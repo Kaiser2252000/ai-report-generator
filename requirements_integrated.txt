@@ -1,0 +1,23 @@
+# Core Web Framework
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+
+# Voice Recognition & Audio Processing
+faster-whisper==0.10.0
+webrtcvad==2.0.10
+numpy==1.24.3
+
+# WebSocket Support
+python-multipart==0.0.6
+websockets==12.0
+
+# HTTP Client for Ollama
+requests==2.31.0
+
+# Async Support
+asyncio==3.4.3
+
+# Optional: For better performance
+# nvidia-cublas-cu11==11.10.3.66  # For CUDA support (if you have NVIDIA GPU)
+# nvidia-cudnn-cu11==8.5.0.96     # For CUDA support
