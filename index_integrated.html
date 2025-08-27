@@ -325,6 +325,22 @@
             margin: 2px;
             font-size: 12px;
         }
+        .loading-spinner {
+            display: inline-block;
+            width: 24px;
+            height: 24px;
+            border: 3px solid #667eea;
+            border-top: 3px solid #fff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            vertical-align: middle;
+            margin-left: 10px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg);}
+            100% { transform: rotate(360deg);}
+        }    
+        
     </style>
 </head>
 <body>
@@ -425,7 +441,8 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
                     </div>
                 </div>
                 
-                <button onclick="generateReport()">🚀 Generate Report</button>
+                <button id="generateBtn" onclick="generateReport()">🚀 Generate Report</button>
+                <span id="loadingSpinner" class="loading-spinner" style="display:none;"></span>
                 <div class="error-message" id="generateError">Error generating report</div>
                 
                 <div class="report-output" id="reportOutput">
@@ -437,8 +454,90 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
 
     <script>
         const API_URL = 'http://localhost:8000';
-        const WS_URL = 'ws://localhost:8000/ws/transcribe';
-        
+
+        // --- Browser SpeechRecognition ---
+        let recognition = null;
+        let isListening = false;
+
+        function setupSpeechRecognition() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                alert("Sorry, your browser does not support Speech Recognition.");
+                document.getElementById('startVoiceBtn').disabled = true;
+                return;
+            }
+            recognition = new SpeechRecognition();
+            recognition.lang = "en-US";
+            recognition.continuous = true;
+            recognition.interimResults = true;
+
+            recognition.onstart = () => {
+                isListening = true;
+                document.getElementById('startVoiceBtn').disabled = true;
+                document.getElementById('startVoiceBtn').classList.add('recording');
+                document.getElementById('stopVoiceBtn').disabled = false;
+                document.getElementById('voiceIndicator').classList.add('active');
+                document.getElementById('micStatus').classList.add('active');
+                document.getElementById('micText').textContent = 'Recording';
+            };
+
+            recognition.onend = () => {
+                isListening = false;
+                document.getElementById('startVoiceBtn').disabled = false;
+                document.getElementById('startVoiceBtn').classList.remove('recording');
+                document.getElementById('stopVoiceBtn').disabled = true;
+                document.getElementById('voiceIndicator').classList.remove('active');
+                document.getElementById('micStatus').classList.remove('active');
+                document.getElementById('micText').textContent = 'Ready';
+                document.getElementById('partialText').textContent = '';
+            };
+
+            recognition.onerror = (e) => {
+                isListening = false;
+                document.getElementById('startVoiceBtn').disabled = false;
+                document.getElementById('startVoiceBtn').classList.remove('recording');
+                document.getElementById('stopVoiceBtn').disabled = true;
+                document.getElementById('voiceIndicator').classList.remove('active');
+                document.getElementById('micStatus').classList.remove('active');
+                document.getElementById('micText').textContent = 'Ready';
+                document.getElementById('partialText').textContent = '';
+                alert('Speech recognition error: ' + e.error);
+            };
+
+            recognition.onresult = (event) => {
+                let interim = "";
+                let final = "";
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const result = event.results[i];
+                    if (result.isFinal) {
+                        final += result[0].transcript + " ";
+                    } else {
+                        interim += result[0].transcript;
+                    }
+                }
+                // Show interim in live transcription
+                document.getElementById('partialText').textContent = interim;
+                // Append final to textarea
+                if (final) {
+                    const inputField = document.getElementById('inputText');
+                    const currentText = inputField.value;
+                    inputField.value = (currentText ? currentText + " " : "") + final.trim();
+                    document.getElementById('partialText').textContent = '';
+                }
+            };
+        }
+
+        function startVoiceRecognition() {
+            if (!recognition) setupSpeechRecognition();
+            if (recognition && !isListening) recognition.start();
+        }
+
+        function stopVoiceRecognition() {
+            if (recognition && isListening) recognition.stop();
+        }
+
+        // --- End Browser SpeechRecognition ---
+
         // Voice Recognition Variables
         let ws = null;
         let audioCtx = null;
@@ -451,6 +550,7 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
         window.onload = function() {
             checkSystemStatus();
             loadTemplates();
+            setupSpeechRecognition();
         };
         
         // Check system status
@@ -528,153 +628,7 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
             }
             return result;
         }
-        
-        async function startVoiceRecognition() {
-            if (ws || audioCtx) return;
-            
-            try {
-                // Update UI
-                document.getElementById('startVoiceBtn').disabled = true;
-                document.getElementById('startVoiceBtn').classList.add('recording');
-                document.getElementById('stopVoiceBtn').disabled = false;
-                document.getElementById('voiceIndicator').classList.add('active');
-                document.getElementById('micStatus').classList.add('active');
-                document.getElementById('micText').textContent = 'Recording';
-                
-                // Open WebSocket
-                ws = new WebSocket(WS_URL);
-                ws.binaryType = 'arraybuffer';
-                
-                ws.onmessage = (ev) => {
-                    try {
-                        const data = JSON.parse(ev.data);
-                        if (data.type === 'ready') {
-                            console.log('Server ready');
-                        } else if (data.partial) {
-                            // Show live transcription
-                            document.getElementById('partialText').textContent = data.partial;
-                            document.getElementById('partialTranscription').style.display = 'block';
-                        } else if (data.text) {
-                            // Add finalized text to input
-                            const inputField = document.getElementById('inputText');
-                            const currentText = inputField.value;
-                            inputField.value = currentText + (currentText ? ' ' : '') + data.text;
-                            
-                            // Clear partial
-                            document.getElementById('partialText').textContent = '';
-                            
-                            // Show ICD codes if found
-                            if (data.icd_mapping && data.icd_mapping.length > 0) {
-                                showICDCodes(data.icd_mapping);
-                            }
-                        }
-                    } catch (error) {
-                        console.error('WebSocket message error:', error);
-                    }
-                };
-                
-                ws.onerror = (e) => {
-                    console.error('WebSocket error:', e);
-                    stopVoiceRecognition();
-                };
-                
-                ws.onclose = () => {
-                    console.log('WebSocket closed');
-                    stopVoiceRecognition();
-                };
-                
-                // Wait for WebSocket to open
-                await new Promise((resolve, reject) => {
-                    const timeout = setTimeout(() => reject(new Error('WebSocket timeout')), 5000);
-                    ws.addEventListener('open', () => {
-                        clearTimeout(timeout);
-                        resolve();
-                    }, { once: true });
-                });
-                
-                // Get microphone
-                mediaStream = await navigator.mediaDevices.getUserMedia({
-                    audio: {
-                        channelCount: 1,
-                        echoCancellation: true,
-                        noiseSuppression: true,
-                        autoGainControl: true,
-                    },
-                    video: false
-                });
-                
-                // Create audio context
-                const AC = window.AudioContext || window.webkitAudioContext;
-                audioCtx = new AC();
-                source = audioCtx.createMediaStreamSource(mediaStream);
-                processor = audioCtx.createScriptProcessor(4096, 1, 1);
-                
-                processor.onaudioprocess = (e) => {
-                    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-                    const input = e.inputBuffer.getChannelData(0);
-                    const downsampled = downsampleBuffer(input, audioCtx.sampleRate, 16000);
-                    const pcm16 = floatTo16BitPCM(downsampled);
-                    ws.send(pcm16.buffer);
-                };
-                
-                source.connect(processor);
-                processor.connect(audioCtx.destination);
-                
-                isRecording = true;
-                
-            } catch (error) {
-                console.error('Error starting voice recognition:', error);
-                alert('Error starting voice recognition. Please check your microphone permissions.');
-                stopVoiceRecognition();
-            }
-        }
-        
-        async function stopVoiceRecognition() {
-            isRecording = false;
-            
-            // Update UI
-            document.getElementById('startVoiceBtn').disabled = false;
-            document.getElementById('startVoiceBtn').classList.remove('recording');
-            document.getElementById('stopVoiceBtn').disabled = true;
-            document.getElementById('voiceIndicator').classList.remove('active');
-            document.getElementById('micStatus').classList.remove('active');
-            document.getElementById('micText').textContent = 'Ready';
-            
-            // Clean up audio
-            try {
-                if (processor) processor.disconnect();
-                if (source) source.disconnect();
-                if (audioCtx && audioCtx.state !== 'closed') await audioCtx.close();
-            } catch (error) {
-                console.error('Error cleaning up audio:', error);
-            }
-            
-            // Stop media stream
-            try {
-                if (mediaStream) {
-                    mediaStream.getTracks().forEach(track => track.stop());
-                }
-            } catch (error) {
-                console.error('Error stopping media stream:', error);
-            }
-            
-            // Close WebSocket
-            try {
-                if (ws && ws.readyState === WebSocket.OPEN) {
-                    ws.close();
-                }
-            } catch (error) {
-                console.error('Error closing WebSocket:', error);
-            }
-            
-            // Reset variables
-            ws = null;
-            audioCtx = null;
-            source = null;
-            processor = null;
-            mediaStream = null;
-        }
-        
+    
         function showICDCodes(mappings) {
             const container = document.getElementById('icdCodes');
             const list = document.getElementById('icdCodesList');
@@ -832,6 +786,8 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
         async function generateReport() {
             const templateId = document.getElementById('templateSelect').value;
             const inputText = document.getElementById('inputText').value;
+            const generateBtn = document.getElementById('generateBtn');
+            const loadingSpinner = document.getElementById('loadingSpinner');
             
             if (!templateId) {
                 alert('Please select a template');
@@ -843,6 +799,9 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
                 return;
             }
             
+            loadingSpinner.style.display = 'inline-block';
+            generateBtn.disabled = true;
+
             try {
                 const response = await fetch(`${API_URL}/api/generate-report`, {
                     method: 'POST',
@@ -880,6 +839,10 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
                 setTimeout(() => {
                     document.getElementById('generateError').style.display = 'none';
                 }, 3000);
+            }  finally {
+                // Hide loading spinner and enable button
+                loadingSpinner.style.display = 'none';
+                generateBtn.disabled = false;
             }
         }
         
@@ -890,5 +853,7 @@ Example: Nguyen Khanh Minh, 30 years old, complains of chest pain and shortness 
             }
         });
     </script>
+
+
 </body>
 </html>
